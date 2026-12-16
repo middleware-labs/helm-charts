@@ -1,0 +1,21 @@
+{{- if .Values.hpa.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.eventCollector.configMap.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mw-kube-agent.labels" . | nindent 4 }}
+  annotations:
+    {{- /* A hook, like the other agent configmaps, so helm never overwrites the config the
+    config updater writes. pre-install only runs on install, so on an upgrade that turns
+    hpa.enabled on it is also created by a pre-upgrade hook when it does not exist yet;
+    otherwise the event collector cannot mount it until the config updater creates it. */}}
+    {{- if lookup "v1" "ConfigMap" .Release.Namespace .Values.eventCollector.configMap.name }}
+    "helm.sh/hook": pre-install
+    {{- else }}
+    "helm.sh/hook": pre-install,pre-upgrade
+    {{- end }}
+data:
+  otel-config: |
+{{- end }}

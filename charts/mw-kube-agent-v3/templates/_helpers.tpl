@@ -51,6 +51,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Selector labels for the Event Collector (HPA mode)
+*/}}
+{{- define "eventCollector.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "mw-kube-agent.name" . }}-event-collector
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
 Selector labels for OpsAI
 */}}
 {{- define "opsai.selectorLabels" -}}
@@ -119,3 +127,65 @@ eks-fargate
 kubernetes
 {{- end -}}
 {{- end -}}
+{{/*
+Bytes in a Kubernetes memory quantity such as 512Mi, 1Gi or 1000M.
+*/}}
+{{- define "mw-kube-agent.memoryBytes" -}}
+{{- $quantity := toString . -}}
+{{- $bytes := 0.0 -}}
+{{- $matched := false -}}
+{{- range list (list "Ki" 1024.0) (list "Mi" 1048576.0) (list "Gi" 1073741824.0) (list "Ti" 1099511627776.0) (list "k" 1000.0) (list "M" 1000000.0) (list "G" 1000000000.0) (list "T" 1000000000000.0) -}}
+{{- if and (not $matched) (hasSuffix (index . 0) $quantity) -}}
+{{- $bytes = mulf (float64 (trimSuffix (index . 0) $quantity)) (index . 1) -}}
+{{- $matched = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $matched -}}
+{{- $bytes = float64 $quantity -}}
+{{- end -}}
+{{- $bytes -}}
+{{- end }}
+
+{{/*
+GOMEMLIMIT env entry for an agent container: goMemLimit.percentage of the container's memory
+limit, in MiB. The Go GC then works harder before the container reaches its limit instead of
+being OOM-killed; it matches memory_limiter's limit_percentage in the agent configs. Renders
+nothing when goMemLimit is disabled or the container has no memory limit.
+Usage: include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" .Values.deployment.resources)
+*/}}
+{{- define "mw-kube-agent.goMemLimitEnv" -}}
+{{- $memory := ((.resources).limits).memory -}}
+{{- if and .root.Values.goMemLimit.enabled $memory -}}
+{{- $bytes := include "mw-kube-agent.memoryBytes" $memory | float64 -}}
+{{- $limitMiB := divf (mulf $bytes (float64 .root.Values.goMemLimit.percentage)) (mulf 100.0 1048576.0) | floor | int64 -}}
+- name: GOMEMLIMIT
+  value: {{ printf "%dMiB" $limitMiB | quote }}
+{{- end -}}
+{{- end }}
+
+{{/*
+internalTrafficPolicy of mw-service: service.internalTrafficPolicy when set, otherwise Local,
+or Cluster on EKS Fargate where Fargate nodes have no agent pod.
+*/}}
+{{- define "mw-kube-agent.serviceInternalTrafficPolicy" -}}
+{{- $policy := .Values.service.internalTrafficPolicy | default (ternary "Cluster" "Local" .Values.providers.eks.fargate.enabled) -}}
+{{- if not (has $policy (list "Local" "Cluster")) -}}
+{{- fail (printf "service.internalTrafficPolicy must be Local or Cluster, got %q" $policy) -}}
+{{- end -}}
+{{- $policy -}}
+{{- end }}
+
+{{/*
+trafficDistribution of mw-service: service.trafficDistribution, only on Kubernetes 1.34 and
+later, where all three values are available by default. Empty when unset.
+*/}}
+{{- define "mw-kube-agent.serviceTrafficDistribution" -}}
+{{- with .Values.service.trafficDistribution -}}
+{{- if not (has . (list "PreferSameNode" "PreferSameZone" "PreferClose")) -}}
+{{- fail (printf "service.trafficDistribution must be PreferSameNode, PreferSameZone or PreferClose, got %q" .) -}}
+{{- end -}}
+{{- if semverCompare ">=1.34-0" $.Capabilities.KubeVersion.Version -}}
+{{- . -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

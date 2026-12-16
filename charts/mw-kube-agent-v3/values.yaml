@@ -35,19 +35,19 @@ image:
   repository: ghcr.io/middleware-labs/mw-kube-agent
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
-  tag: 2.0.2
+  tag: 2.0.5
 
 configUpdaterImage:
   repository: ghcr.io/middleware-labs/mw-kube-agent-config-updater
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
-  tag: 2.0.2
+  tag: 2.0.5
 
 syntheticMonitoring:
   name: synthetics
   repository: ghcr.io/middleware-labs/mw-synthetics
   pullPolicy: IfNotPresent
-  tag: 2.0.3
+  tag: 2.0.5
   enabled: false
   url: wss://app.middleware.io:443/plsrws/v2
   unsubscribeEndpoint: https://app.middleware.io/api/v1/synthetics/unsubscribe
@@ -56,7 +56,7 @@ opsai:
   name: opsai
   repository: ghcr.io/middleware-labs/mw-opsai
   pullPolicy: IfNotPresent
-  tag: 2.0.3
+  tag: 2.0.5
   enabled: false
   pulsarHost: wss://app.middleware.io:443/plsrws/v2
   unsubscribeEndpoint: https://app.middleware.io/api/v1/synthetics/unsubscribe
@@ -106,6 +106,19 @@ clusterRoleBinding:
 service:
   name: mw-service
   type: ClusterIP
+  # Which agents receive the telemetry apps send to this service (the daemonset pods and the
+  # cluster agent). Empty means Local: only the agents on the app's own node, so the daemonset
+  # pod, whose k8s attributes processor only knows its own node's pods, always gets its own
+  # node's traffic. With providers.eks.fargate.enabled the default is Cluster instead, because
+  # Fargate nodes run no agent pod, so Local would drop what Fargate pods send.
+  internalTrafficPolicy: ""
+  # Optional, empty by default: PreferSameNode, PreferSameZone or PreferClose. Only rendered on
+  # Kubernetes 1.34 and later, and only has an effect with internalTrafficPolicy Cluster. For
+  # example on EKS Fargate, PreferSameNode keeps traffic from pods on EC2 nodes on their own node's
+  # agent, while Fargate pods, which have no agent on their node, still reach one on another node.
+  # PreferSameNode and PreferSameZone need the PreferSameTrafficDistribution feature gate, which
+  # is on by default but can be turned off; the API server then rejects them.
+  trafficDistribution: ""
   grpc:
     port: 9319
     targetPort: 9319
@@ -145,6 +158,15 @@ daemonset:
       memory: "512Mi" # Default memory limit
   configMap:
     name: mw-daemonset-otel-config
+  # How the agent pods are replaced on an upgrade or when the config updater restarts them.
+  # maxUnavailable is how many nodes can be without a ready agent at the same time, as a number
+  # or a percentage of the nodes (rounded up). Kubernetes' own default is 1, where one pod that
+  # does not become ready stops the rollout on every other node. With 10%, clusters of up to 10
+  # nodes still replace one pod at a time; set a number, for example 2, to change that.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: "10%"
 deployment:
   name: mw-cluster-agent
   nodeSelector: {}
@@ -171,6 +193,56 @@ deployment:
       memory: "1024Mi" # Default memory limit
   configMap:
     name: mw-deployment-otel-config
+
+# HPA mode. When enabled, the config updater splits the agent components
+# across two workloads instead of putting them all on mw-cluster-agent:
+#   - mw-event-collector (below) receives the cluster-scoped components
+#     (events / cluster objects), so they stay on a single replica.
+#   - mw-cluster-agent keeps the remaining components.
+# The split itself is decided by the config updater at runtime - the chart
+# only creates the workloads and tells the updater which mode it is in via
+# MW_HPA_MODE. When disabled, mw-cluster-agent behaves exactly as before and
+# mw-event-collector is not created.
+hpa:
+  enabled: false
+
+# Dedicated deployment that receives the cluster-scoped components when
+# hpa.enabled is true.
+eventCollector:
+  name: mw-event-collector
+  nodeSelector: {}
+  affinity: {}
+  tolerations:
+    # these tolerations are to have the deployment runnable on control plane nodes
+    # remove them if your control plane nodes should not run pods
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/master
+      operator: Exists
+      effect: NoSchedule
+    - operator: Exists
+      effect: NoSchedule
+    - operator: Exists
+      effect: NoExecute
+  resources:
+    requests:
+      cpu: "200m" # Default CPU request
+      memory: "256Mi" # Default memory request
+    limits:
+      cpu: "1000m" # Default CPU limit
+      memory: "1024Mi" # Default memory limit
+  configMap:
+    name: mw-event-collector-otel-config
+
+# GOMEMLIMIT for the cluster agent, daemonset and event collector: this percentage of each
+# container's memory limit. The Go GC then works harder before the container reaches its limit,
+# instead of the container being OOM-killed. 80 matches memory_limiter's limit_percentage in the
+# agent configs and the upstream OpenTelemetry collector chart. Not set for a container without
+# a memory limit.
+goMemLimit:
+  enabled: true
+  percentage: 80
 
 priorityClass:
   # Specifies whether a priorityClass should be created
@@ -221,10 +293,20 @@ features:
 # reports traffic, TCP connection, retransmit and RTT metrics and DNS lookups between pods,
 # services and external endpoints. Needs Linux nodes with kernel 5.8+ (4.18 on RHEL) and BTF,
 # and an agent image with the obi receiver (2.0.1+).
-# When enabled, the agent container in the daemonset runs privileged as root, in the node's
-# network and PID namespaces, with the node's tracefs mounted. Not supported on GKE Autopilot.
+# When enabled, the agent container in the daemonset runs as root, in the node's network and
+# PID namespaces, with the node's tracefs mounted. Not supported on GKE Autopilot.
 cloudNetworkMonitoring:
   enabled: false
+  # true runs the agent container privileged. false runs it with only the capabilities the obi
+  # receiver needs (BPF, PERFMON, SYS_PTRACE, NET_RAW, NET_ADMIN, CHECKPOINT_RESTORE,
+  # DAC_READ_SEARCH) and drops the rest. It still runs as root either way: Kubernetes only gives
+  # added capabilities to root processes.
+  privileged: true
+  # Capabilities added on top of those when privileged is false, for example:
+  # - SYS_RESOURCE  # kernels before 5.11, to raise the locked memory limit for eBPF maps
+  # - SYS_ADMIN     # kernels without the BPF and PERFMON capabilities (before 5.8), or with
+  #                 # kernel.perf_event_paranoid 3 or higher (some Debian/Ubuntu kernels)
+  extraCapabilities: []
   # Kubernetes metadata cache. Without it, the obi receiver on every node watches pods,
   # services, nodes and replicasets in the API server. With it, the cache does that once and
   # the nodes read from it, which lowers the API server load in large clusters.
@@ -263,21 +345,22 @@ mw-autoinstrumentation:
   # - "manual": Annotation-driven instrumentation only
   #   Disables automatic detection, users must add OpenTelemetry annotations to their deployments
   mode: "auto" # Options: "auto" or "manual"
-  # Skip SELinux process label operations that may fail on read-only /proc
-  skipSELinuxLabeling: true  # Default: true to avoid the error
+  # Unused: the language detector no longer mounts the node's /proc. Kept so existing
+  # --set mw-autoinstrumentation.skipSELinuxLabeling=... commands still work.
+  skipSELinuxLabeling: true
   skipPostInstallJob: false
   mw:
     images:
       pullPolicy: IfNotPresent
       langDetector:
         repository: ghcr.io/middleware-labs/mw-lang-detector
-        tag: 0.2.4
+        tag: 0.2.6
       autoInjector:
         repository: ghcr.io/middleware-labs/mw-auto-injector
-        tag: 0.2.5
+        tag: 0.2.6
       langAggregator:
         repository: ghcr.io/middleware-labs/mw-lang-aggregator
-        tag: 0.1.9
+        tag: 0.2.1
     langAggregatorService:
       port: 8080
       targetPort: 8080
@@ -296,6 +379,10 @@ mw-autoinstrumentation:
     # - "standalone": Runs as separate DaemonSet (default, more isolation)
     # - "sidecar": Runs as sidecar in mw-kube-agent DaemonSet (fewer pods, less overhead)
     deploymentMode: "standalone"  # Options: "standalone" or "sidecar"
+    # true runs the language detector without hostPID, as odigos' odiglet.noHostPid does: the
+    # node's /proc is mounted read-only at /hostproc instead and MW_LANG_PROC_DIR points the
+    # detector at it. By default it uses hostPID, where its own /proc lists the node's processes.
+    noHostPid: false
     resources:
       limits:
         cpu: 200m
@@ -441,8 +528,8 @@ mw-autoinstrumentation:
         # The Go instrumentation support in the operator is disabled by default.
         # To enable it, use the operator.autoinstrumentation.go feature gate.
         go:
-          repository: "ghcr.io/middleware-labs/opentelemetry-go-instrumentation/autoinstrumentation-go"
-          tag: "v0.24.0"
+          repository: "ghcr.io/open-telemetry/opentelemetry-go-instrumentation/autoinstrumentation-go"
+          tag: "v0.25.0"
       # To enable Go instrumentation, manager.autoInstrumentation.go.enabled must be set to true
       autoInstrumentation:
         go:

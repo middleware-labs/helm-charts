@@ -44,6 +44,9 @@ spec:
             - name: mw-deployment-otel-config-volume
               mountPath: /app
           env:
+            {{- with include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" .Values.deployment.resources) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: POD_NAME
               valueFrom:
                 fieldRef:
