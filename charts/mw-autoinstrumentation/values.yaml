@@ -26,7 +26,7 @@ mw:
       tag: 0.2.6
     langAggregator:
       repository: ghcr.io/middleware-labs/mw-lang-aggregator
-      tag: 0.2.0
+      tag: 0.2.1
   # Only used in case of lang detector 
   langAggregatorService:
     port: 8080
