@@ -7,6 +7,10 @@ metadata:
   name: {{ .Values.daemonset.name }}
   namespace: {{.Release.Namespace}}
 spec:
+  {{- with .Values.daemonset.updateStrategy }}
+  updateStrategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include ".Values.selectorLabels" . | nindent 6 }}
@@ -48,7 +52,7 @@ spec:
       {{- if or .Values.features.enableHostMonitoring .Values.cloudNetworkMonitoring.enabled }}
       hostNetwork: true
       hostPID: true
-      {{- else if and ((index .Values "mw-autoinstrumentation").enabled) (eq (index .Values "mw-autoinstrumentation").mode "auto") (eq (index .Values "mw-autoinstrumentation").langDetector.deploymentMode "sidecar") }}
+      {{- else if and (and ((index .Values "mw-autoinstrumentation").enabled) (eq (index .Values "mw-autoinstrumentation").mode "auto") (eq (index .Values "mw-autoinstrumentation").langDetector.deploymentMode "sidecar")) (not (index .Values "mw-autoinstrumentation").langDetector.noHostPid) }}
       hostPID: true
       {{- end }}
       dnsPolicy: ClusterFirstWithHostNet
@@ -79,15 +83,22 @@ spec:
         hostPath:
           path: /var/lib/docker/containers
       {{- end }}
+      {{- if and (and ((index .Values "mw-autoinstrumentation").enabled) (eq (index .Values "mw-autoinstrumentation").mode "auto") (eq (index .Values "mw-autoinstrumentation").langDetector.deploymentMode "sidecar")) (index .Values "mw-autoinstrumentation").langDetector.noHostPid }}
+      - name: hostproc
+        hostPath:
+          path: /proc
+          type: Directory
+      {{- end }}
       {{- if .Values.cloudNetworkMonitoring.enabled }}
       - name: tracefs
         hostPath:
           path: /sys/kernel/tracing
-      {{- end }}
-      {{- if and ((index .Values "mw-autoinstrumentation").enabled) (eq (index .Values "mw-autoinstrumentation").mode "auto") (eq (index .Values "mw-autoinstrumentation").langDetector.deploymentMode "sidecar") }}
-      - name: proc
+      # Cilium's connection tracking and load-balancer maps. When Cilium rewrites a Service IP
+      # to the pod IP on the packets (socketLB off or hostNamespaceOnly), the obi receiver
+      # looks the pod up there; otherwise it reports the Service IP.
+      - name: bpffs
         hostPath:
-          path: /proc
+          path: /sys/fs/bpf
       {{- end }}
       containers:
         {{- if and ((index .Values "mw-autoinstrumentation").enabled) (eq (index .Values "mw-autoinstrumentation").mode "auto") (eq (index .Values "mw-autoinstrumentation").langDetector.deploymentMode "sidecar") }}
@@ -118,17 +129,22 @@ spec:
             - name: MW_USER_EXCLUDED_NAMESPACES
               value: {{ join "," (index .Values "mw-autoinstrumentation").langDetector.userExcludedNamespaces | quote }}
             {{- end }}
+            {{- if (index .Values "mw-autoinstrumentation").langDetector.noHostPid }}
+            - name: MW_LANG_PROC_DIR
+              value: /hostproc
+            {{- end }}
           resources:
           {{- toYaml (index .Values "mw-autoinstrumentation").langDetector.resources | nindent 12 }}
+          # With hostPID the container's own /proc lists every process on the node. The node's
+          # /proc is never mounted over /proc: that broke runc on SELinux nodes.
           securityContext:
             privileged: true
+          {{- if (index .Values "mw-autoinstrumentation").langDetector.noHostPid }}
           volumeMounts:
-          - mountPath: /proc
-            mountPropagation: None
-            name: proc
-            {{- if (index .Values "mw-autoinstrumentation").skipSELinuxLabeling }}
+          - name: hostproc
+            mountPath: /hostproc
             readOnly: true
-            {{- end }}
+          {{- end }}
         {{- end }}
         - args:
           - mw-agent
@@ -136,6 +152,9 @@ spec:
           - --otel-config-file
           - /app/otel-config-daemonset.yaml
           env:
+            {{- with include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" .Values.daemonset.resources) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -198,13 +217,29 @@ spec:
           imagePullPolicy: {{ or .Values.image.pullPolicy .Values.agentImage.pullPolicy }}
           name: {{ .Chart.Name }}
           securityContext:
+            privileged: {{ and .Values.cloudNetworkMonitoring.enabled .Values.cloudNetworkMonitoring.privileged }}
             {{- if .Values.cloudNetworkMonitoring.enabled }}
             # The obi receiver loads eBPF programs, attaches kprobes through tracefs and
-            # opens raw sockets in the node's network namespace.
-            privileged: true
+            # opens raw sockets in the node's network namespace. Root either way: Kubernetes
+            # only gives added capabilities to root processes.
             runAsUser: 0
+            {{- if not .Values.cloudNetworkMonitoring.privileged }}
+            capabilities:
+              add:
+                - BPF
+                - PERFMON
+                - SYS_PTRACE
+                - NET_RAW
+                - NET_ADMIN
+                - CHECKPOINT_RESTORE
+                - DAC_READ_SEARCH
+                {{- with .Values.cloudNetworkMonitoring.extraCapabilities }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              drop:
+                - ALL
+            {{- end }}
             {{- else }}
-            privileged: false
             allowPrivilegeEscalation: false
             {{- if and (not .Values.features.enableHostMonitoring) (not .Values.providers.gke.autopilot) }}
             runAsNonRoot: true
@@ -240,6 +275,9 @@ spec:
           {{- if .Values.cloudNetworkMonitoring.enabled }}
           - mountPath: /sys/kernel/tracing
             name: tracefs
+          - mountPath: /sys/fs/bpf
+            name: bpffs
+            readOnly: true
           {{- end }}
       restartPolicy: Always
       {{- if .Values.priorityClass.create }}

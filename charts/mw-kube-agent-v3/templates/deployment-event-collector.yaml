@@ -47,6 +47,9 @@ spec:
             - name: mw-event-collector-otel-config-volume
               mountPath: /app
           env:
+            {{- with include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" .Values.eventCollector.resources) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: POD_NAME
               valueFrom:
                 fieldRef:

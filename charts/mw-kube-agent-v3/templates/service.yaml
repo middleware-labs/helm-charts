@@ -7,6 +7,10 @@ metadata:
     {{- include "mw-kube-agent.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
+  internalTrafficPolicy: {{ include "mw-kube-agent.serviceInternalTrafficPolicy" . }}
+  {{- with include "mw-kube-agent.serviceTrafficDistribution" . }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   ports:
     - port: {{ .Values.service.grpc.port }}
       targetPort: {{ .Values.service.grpc.targetPort }}
