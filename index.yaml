@@ -555,6 +555,20 @@ entries:
     version: 0.1.650
   mw-autoinstrumentation:
   - apiVersion: v2
+    created: "2026-12-16T06:12:33.911492872Z"
+    dependencies:
+    - condition: opentelemetry-operator.enabled
+      name: opentelemetry-operator
+      repository: https://open-telemetry.github.io/opentelemetry-helm-charts
+      version: 0.94.2
+    description: Middleware Auto-instrumentation Helm Chart
+    digest: abe075ef7cd121f263371a4c3bb024fb3cff8c06f8683242ca9064a2236b5653
+    name: mw-autoinstrumentation
+    type: application
+    urls:
+    - https://github.com/middleware-labs/helm-charts/releases/download/mw-autoinstrumentation-1.2.7/mw-autoinstrumentation-1.2.7.tgz
+    version: 1.2.7
+  - apiVersion: v2
     created: "2026-05-06T12:14:53.25942548Z"
     dependencies:
     - condition: opentelemetry-operator.enabled
@@ -1959,4 +1973,4 @@ entries:
     urls:
     - https://github.com/middleware-labs/helm-charts/releases/download/mw-kube-agent-v3-1.0.0/mw-kube-agent-v3-1.0.0.tgz
     version: 1.0.0
-generated: "2026-11-18T16:57:21.83682648Z"
+generated: "2026-12-16T06:12:33.912179396Z"
