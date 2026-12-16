@@ -11,21 +11,22 @@ global:
 # - "manual": Annotation-driven instrumentation only
 #   Disables automatic detection, users must add OpenTelemetry annotations to their deployments
 mode: "auto"  # Options: "auto" or "manual"
-# Skip SELinux process label operations that may fail on read-only /proc
-skipSELinuxLabeling: true  # Default: true to avoid the error
+# Unused: the language detector no longer mounts the node's /proc. Kept so existing
+# --set skipSELinuxLabeling=... commands still work.
+skipSELinuxLabeling: true
 skipPostInstallJob: false
 mw:
   images:
     pullPolicy: IfNotPresent
     langDetector:
       repository: ghcr.io/middleware-labs/mw-lang-detector
-      tag: 0.1.2
+      tag: 0.2.6
     autoInjector:
       repository: ghcr.io/middleware-labs/mw-auto-injector
-      tag: 0.1.1
+      tag: 0.2.6
     langAggregator:
       repository: ghcr.io/middleware-labs/mw-lang-aggregator
-      tag: 0.1.0
+      tag: 0.2.0
   # Only used in case of lang detector 
   langAggregatorService:
     port: 8080
@@ -39,6 +40,10 @@ langDetector:
   # - "standalone": Runs as separate DaemonSet (default, more isolation)
   # - "sidecar": Runs as sidecar in mw-kube-agent DaemonSet (fewer pods, less overhead)
   deploymentMode: "standalone"  # Options: "standalone" or "sidecar"
+  # true runs the language detector without hostPID, as odigos' odiglet.noHostPid does: the
+  # node's /proc is mounted read-only at /hostproc instead and MW_LANG_PROC_DIR points the
+  # detector at it. By default it uses hostPID, where its own /proc lists the node's processes.
+  noHostPid: false
   resources:
     limits:
       cpu: 200m
