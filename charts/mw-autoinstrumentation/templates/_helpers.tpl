@@ -35,10 +35,8 @@ Certificate generation logic - handles both cert-manager and auto-generated cert
     {{/* Generate new certificates */}}
     {{- $serviceName := "mw-auto-injector" }}
     {{- $clusterDomain := .Values.clusterDomain | default "cluster.local" }}
-    {{- $altNames := list 
-        (printf "%s.%s" $serviceName .Release.Namespace)
-        (printf "%s.%s.svc" $serviceName .Release.Namespace)
-        (printf "%s.%s.svc.%s" $serviceName .Release.Namespace $clusterDomain) }}
+    {{- /* Keep on one line: Helm < 3.6 (Go < 1.16) can't parse newlines inside an action. */}}
+    {{- $altNames := list (printf "%s.%s" $serviceName .Release.Namespace) (printf "%s.%s.svc" $serviceName .Release.Namespace) (printf "%s.%s.svc.%s" $serviceName .Release.Namespace $clusterDomain) }}
     
     {{- $certPeriod := int (.Values.webhook.autoGenerateCert.certPeriodDays | default 365) }}
     {{- $ca := genCA (printf "%s-ca" $serviceName) $certPeriod }}
