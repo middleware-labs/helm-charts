@@ -35,13 +35,13 @@ image:
   repository: ghcr.io/middleware-labs/mw-kube-agent
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
-  tag: 2.0.5
+  tag: 2.0.6
 
 configUpdaterImage:
   repository: ghcr.io/middleware-labs/mw-kube-agent-config-updater
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
-  tag: 2.0.5
+  tag: 2.0.6
 
 syntheticMonitoring:
   name: synthetics
@@ -288,6 +288,18 @@ features:
   enablePrometheusTargetAllocator: false
   # For collecting Kubernetes custom resources
   enableCustomResourceCollection: true
+
+# Continuous profiling: the mw-agent daemonset runs the eBPF profiler receiver, which samples the
+# CPU use of every process on the node, with no change to the applications. Needs Linux nodes
+# (amd64 or arm64) with kernel 5.10+, and an agent image with the profiling receiver (2.0.6+). On an
+# older kernel the agent on that node can't load its config and collects nothing.
+# When enabled, the agent container in the daemonset runs privileged as root, in the node's PID
+# namespace, with the node's debugfs mounted read-only. Not supported on GKE Autopilot.
+continuousProfiling:
+  enabled: false
+  # The daemonset's memory limit is raised to this when daemonset.resources sets a lower one. With
+  # profiling on, the agent used about 620Mi on a busy node and was OOM-killed at 512Mi.
+  minMemoryLimit: 1Gi
 
 # Cloud network monitoring (CNM): the mw-agent daemonset runs the eBPF obi receiver, which
 # reports traffic, TCP connection, retransmit and RTT metrics and DNS lookups between pods,

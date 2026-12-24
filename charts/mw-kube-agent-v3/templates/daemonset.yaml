@@ -1,6 +1,9 @@
 {{- if and .Values.cloudNetworkMonitoring.enabled .Values.providers.gke.autopilot }}
 {{- fail "cloudNetworkMonitoring.enabled is not supported on GKE Autopilot: it needs a privileged daemonset" }}
 {{- end }}
+{{- if and (.Values.continuousProfiling).enabled .Values.providers.gke.autopilot }}
+{{- fail "continuousProfiling.enabled is not supported on GKE Autopilot: it needs a privileged daemonset" }}
+{{- end }}
 kind: DaemonSet
 apiVersion: apps/v1
 metadata:
@@ -52,6 +55,9 @@ spec:
       {{- if or .Values.features.enableHostMonitoring .Values.cloudNetworkMonitoring.enabled }}
       hostNetwork: true
       hostPID: true
+      {{- else if (.Values.continuousProfiling).enabled }}
+      # The eBPF profiler reads every process on the node through /proc.
+      hostPID: true
       {{- else if and (and ((index .Values "mw-autoinstrumentation").enabled) (eq (index .Values "mw-autoinstrumentation").mode "auto") (eq (index .Values "mw-autoinstrumentation").langDetector.deploymentMode "sidecar")) (not (index .Values "mw-autoinstrumentation").langDetector.noHostPid) }}
       hostPID: true
       {{- end }}
@@ -88,6 +94,11 @@ spec:
         hostPath:
           path: /proc
           type: Directory
+      {{- end }}
+      {{- if (.Values.continuousProfiling).enabled }}
+      - name: debugfs
+        hostPath:
+          path: /sys/kernel/debug
       {{- end }}
       {{- if .Values.cloudNetworkMonitoring.enabled }}
       - name: tracefs
@@ -152,7 +163,7 @@ spec:
           - --otel-config-file
           - /app/otel-config-daemonset.yaml
           env:
-            {{- with include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" .Values.daemonset.resources) }}
+            {{- with include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" (include "mw-kube-agent.daemonsetResources" . | fromYaml)) }}
             {{- . | nindent 12 }}
             {{- end }}
             - name: POD_NAME
@@ -198,6 +209,10 @@ spec:
             - name: MW_OBI_K8S_CACHE_ADDRESS
               value: {{ include "obiK8sCache.address" . | quote }}
             {{- end }}
+            {{- if (.Values.continuousProfiling).enabled }}
+            - name: MW_AGENT_FEATURES_CONTINUOUS_PROFILING
+              value: "true"
+            {{- end }}
             {{- if .Values.mw.apiKeyFromExistingSecret.enabled }}
             - name: MW_API_KEY
               valueFrom:
@@ -212,13 +227,18 @@ spec:
                   key: api-key
             {{- end }}
           resources:
-          {{- toYaml .Values.daemonset.resources | nindent 12 }}
+          {{- include "mw-kube-agent.daemonsetResources" . | nindent 12 }}
           image: "{{ or .Values.image.repository .Values.agentImage.repository }}:{{ or .Values.image.tag .Values.agentImage.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ or .Values.image.pullPolicy .Values.agentImage.pullPolicy }}
           name: {{ .Chart.Name }}
           securityContext:
-            privileged: {{ and .Values.cloudNetworkMonitoring.enabled .Values.cloudNetworkMonitoring.privileged }}
-            {{- if .Values.cloudNetworkMonitoring.enabled }}
+            {{- if (.Values.continuousProfiling).enabled }}
+            # The eBPF profiler loads eBPF programs and reads the memory of every process on the
+            # node. This also covers the obi receiver, whatever cloudNetworkMonitoring.privileged is.
+            privileged: true
+            runAsUser: 0
+            {{- else if .Values.cloudNetworkMonitoring.enabled }}
+            privileged: {{ .Values.cloudNetworkMonitoring.privileged }}
             # The obi receiver loads eBPF programs, attaches kprobes through tracefs and
             # opens raw sockets in the node's network namespace. Root either way: Kubernetes
             # only gives added capabilities to root processes.
@@ -240,6 +260,7 @@ spec:
                 - ALL
             {{- end }}
             {{- else }}
+            privileged: false
             allowPrivilegeEscalation: false
             {{- if and (not .Values.features.enableHostMonitoring) (not .Values.providers.gke.autopilot) }}
             runAsNonRoot: true
@@ -270,6 +291,12 @@ spec:
             readOnly: true
           - mountPath: /var/lib/docker/containers
             name: varlibdockercontainers
+            readOnly: true
+          {{- end }}
+          {{- if (.Values.continuousProfiling).enabled }}
+          # Without it the eBPF profiler can't attach and no profiles are sent.
+          - mountPath: /sys/kernel/debug
+            name: debugfs
             readOnly: true
           {{- end }}
           {{- if .Values.cloudNetworkMonitoring.enabled }}

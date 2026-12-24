@@ -50,6 +50,11 @@ spec:
             - name: MW_AGENT_FEATURES_CLOUD_NETWORK_MONITORING
               value: "true"
             {{- end }}
+            {{- if (.Values.continuousProfiling).enabled }}
+            # Asks the backend for a daemonset config with the profiling receiver.
+            - name: MW_AGENT_FEATURES_CONTINUOUS_PROFILING
+              value: "true"
+            {{- end }}
             - name: MW_PROVIDER
               value: {{ include "mw-kube-agent.provider" . | quote }}
             - name: MW_DEPLOYMENT_NAME
