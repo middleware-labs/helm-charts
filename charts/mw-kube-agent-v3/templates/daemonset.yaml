@@ -213,8 +213,8 @@ spec:
             {{- end }}
           resources:
           {{- toYaml .Values.daemonset.resources | nindent 12 }}
-          image: "{{ or .Values.image.repository .Values.agentImage.repository }}:{{ or .Values.image.tag .Values.agentImage.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ or .Values.image.pullPolicy .Values.agentImage.pullPolicy }}
+          image: {{ include "mw-kube-agent-v3.agentImage" . | quote }}
+          imagePullPolicy: {{ include "mw-kube-agent-v3.agentImagePullPolicy" . }}
           name: {{ .Chart.Name }}
           securityContext:
             privileged: {{ and .Values.cloudNetworkMonitoring.enabled .Values.cloudNetworkMonitoring.privileged }}

@@ -189,3 +189,20 @@ later, where all three values are available by default. Empty when unset.
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+Agent image. `agentImage` is a legacy key that values.yaml does not define.
+Helm 3.9 and older (built with Go < 1.18) evaluate every argument of `or`,
+so `.Values.agentImage.repository` crashes there. `default dict` makes it safe.
+*/}}
+{{- define "mw-kube-agent-v3.agentImage" -}}
+{{- $legacy := .Values.agentImage | default dict -}}
+{{- $repo := .Values.image.repository | default $legacy.repository -}}
+{{- $tag := .Values.image.tag | default $legacy.tag | default .Chart.AppVersion -}}
+{{- printf "%s:%s" $repo (toString $tag) -}}
+{{- end -}}
+
+{{- define "mw-kube-agent-v3.agentImagePullPolicy" -}}
+{{- $legacy := .Values.agentImage | default dict -}}
+{{- .Values.image.pullPolicy | default $legacy.pullPolicy -}}
+{{- end -}}
