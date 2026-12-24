@@ -1,0 +1,57 @@
+# Renders mw-kube-agent-v3 on the oldest Helm we support (documented as
+# "Helm v3.5 or later") and on newer versions. Old Helm parses and evaluates
+# templates differently, and helm lint on a recent Helm doesn't catch that.
+name: Helm Compatibility
+
+on:
+  pull_request:
+    branches: [ "master" ]
+    paths:
+      - "charts/mw-kube-agent-v3/**"
+      - "charts/mw-autoinstrumentation/**"
+      - ".github/workflows/helm-compat.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  template:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # v3.5: oldest supported. v3.9: last Helm built with Go < 1.18
+        # (evaluates every argument of `or`). Then current Helm 3 and Helm 4.
+        helm: [ v3.5.4, v3.9.4, v3.19.0, v4.3.3 ]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ matrix.helm }}
+
+      - name: Build dependencies
+        run: |
+          helm repo add middleware https://helm.middleware.io
+          helm dependency build charts/mw-kube-agent-v3
+
+      - name: Render with defaults
+        run: |
+          helm template mw-agent charts/mw-kube-agent-v3 \
+            --set global.mw.apiKey=dummy \
+            --set global.mw.target=https://example.middleware.io:443 \
+            --set global.clusterMetadata.name=ci > /dev/null
+
+      - name: Render with optional components enabled
+        run: |
+          helm template mw-agent charts/mw-kube-agent-v3 \
+            --set global.mw.apiKey=dummy \
+            --set global.mw.target=https://example.middleware.io:443 \
+            --set global.clusterMetadata.name=ci \
+            --set opsai.enabled=true \
+            --set syntheticMonitoring.enabled=true \
+            --set mw-autoinstrumentation.enabled=true \
+            --set cloudNetworkMonitoring.enabled=true > /dev/null
