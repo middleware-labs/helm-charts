@@ -164,6 +164,22 @@ Usage: include "mw-kube-agent.goMemLimitEnv" (dict "root" $ "resources" .Values.
 {{- end }}
 
 {{/*
+Resources of the agent container in the daemonset: daemonset.resources, with a memory limit below
+continuousProfiling.minMemoryLimit raised to it when continuous profiling is on.
+*/}}
+{{- define "mw-kube-agent.daemonsetResources" -}}
+{{- $resources := deepCopy (.Values.daemonset.resources | default dict) -}}
+{{- $limit := ($resources.limits).memory -}}
+{{- $minimum := (.Values.continuousProfiling).minMemoryLimit -}}
+{{- if and (.Values.continuousProfiling).enabled $limit $minimum -}}
+{{- if lt (include "mw-kube-agent.memoryBytes" $limit | float64) (include "mw-kube-agent.memoryBytes" $minimum | float64) -}}
+{{- $_ := set $resources.limits "memory" $minimum -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $resources -}}
+{{- end }}
+
+{{/*
 internalTrafficPolicy of mw-service: service.internalTrafficPolicy when set, otherwise Local,
 or Cluster on EKS Fargate where Fargate nodes have no agent pod.
 */}}
