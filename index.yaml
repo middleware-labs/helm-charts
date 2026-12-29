@@ -1175,6 +1175,22 @@ entries:
   mw-kube-agent-v3:
   - apiVersion: v2
     appVersion: 0.1.39
+    created: "2026-12-29T08:15:55.244779611Z"
+    dependencies:
+    - alias: mw-autoinstrumentation
+      condition: mw-autoinstrumentation.enabled
+      name: mw-autoinstrumentation
+      repository: https://helm.middleware.io
+      version: 1.2.7
+    description: A Helm chart for Kubernetes
+    digest: b1c69ab355186d574b93ed6a9f61913c1e8662f6581ba1ae48f04c382f985122
+    name: mw-kube-agent-v3
+    type: application
+    urls:
+    - https://github.com/middleware-labs/helm-charts/releases/download/mw-kube-agent-v3-1.10.0/mw-kube-agent-v3-1.10.0.tgz
+    version: 1.10.0
+  - apiVersion: v2
+    appVersion: 0.1.39
     created: "2026-12-16T07:13:41.735835315Z"
     dependencies:
     - alias: mw-autoinstrumentation
@@ -1989,4 +2005,4 @@ entries:
     urls:
     - https://github.com/middleware-labs/helm-charts/releases/download/mw-kube-agent-v3-1.0.0/mw-kube-agent-v3-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-16T07:13:41.736053645Z"
+generated: "2026-12-29T08:15:55.245087211Z"
